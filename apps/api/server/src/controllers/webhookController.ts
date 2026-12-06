@@ -1,7 +1,10 @@
-import type { Request, Response } from "express";
+import type { Request as ExpressRequest, Response } from "express";
 import crypto from "crypto";
 import { prisma } from "../config/db.ts";
 import { enqueueWebhookEvent } from "../utils/webhookDispatcher.ts";
+
+// Route params here are always single strings (no wildcard routes).
+type Request = ExpressRequest<Record<string, string>>;
 
 /**
  * List webhooks for a project.

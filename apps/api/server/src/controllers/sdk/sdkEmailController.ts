@@ -98,7 +98,7 @@ export async function confirmEmailVerification(req: Request, res: Response) {
     const { code } = req.body;
 
     if (!code) {
-      return sendError(res, 400, "code is required.", SdkErrorCode.BAD_REQUEST);
+      return sendError(res, "code is required.", SdkErrorCode.BAD_REQUEST, 400);
     }
 
     const record = await prisma.verificationToken.findFirst({
@@ -110,13 +110,13 @@ export async function confirmEmailVerification(req: Request, res: Response) {
     });
 
     if (!record) {
-      return sendError(res, 400, "Invalid verification code.", SdkErrorCode.INVALID_CODE);
+      return sendError(res, "Invalid verification code.", SdkErrorCode.INVALID_CODE, 400);
     }
 
     if (record.expiresAt < new Date()) {
       // Clean up the expired token
       await prisma.verificationToken.delete({ where: { id: record.id } });
-      return sendError(res, 400, "Verification code has expired. Request a new one.", SdkErrorCode.CODE_EXPIRED);
+      return sendError(res, "Verification code has expired. Request a new one.", SdkErrorCode.CODE_EXPIRED, 400);
     }
 
     // Mark verified + delete token in a transaction
@@ -160,7 +160,7 @@ export async function requestPasswordReset(req: Request, res: Response) {
     const { email } = req.body;
 
     if (!email) {
-      return sendError(res, 400, "email is required.", SdkErrorCode.BAD_REQUEST);
+      return sendError(res, "email is required.", SdkErrorCode.BAD_REQUEST, 400);
     }
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -254,7 +254,7 @@ export async function confirmPasswordReset(req: Request, res: Response) {
     const { email, code, newPassword } = req.body;
 
     if (!email || !code || !newPassword) {
-      return sendError(res, 400, "email, code, and newPassword are required.", SdkErrorCode.BAD_REQUEST);
+      return sendError(res, "email, code, and newPassword are required.", SdkErrorCode.BAD_REQUEST, 400);
     }
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -266,7 +266,7 @@ export async function confirmPasswordReset(req: Request, res: Response) {
     });
 
     if (!endUser) {
-      return sendError(res, 400, "Invalid or expired reset code.", SdkErrorCode.INVALID_CODE);
+      return sendError(res, "Invalid or expired reset code.", SdkErrorCode.INVALID_CODE, 400);
     }
 
     const record = await prisma.verificationToken.findFirst({
@@ -278,28 +278,28 @@ export async function confirmPasswordReset(req: Request, res: Response) {
     });
 
     if (!record) {
-      return sendError(res, 400, "Invalid or expired reset code.", SdkErrorCode.INVALID_CODE);
+      return sendError(res, "Invalid or expired reset code.", SdkErrorCode.INVALID_CODE, 400);
     }
 
     if (record.expiresAt < new Date()) {
       await prisma.verificationToken.delete({ where: { id: record.id } });
-      return sendError(res, 400, "Reset code has expired. Request a new one.", SdkErrorCode.CODE_EXPIRED);
+      return sendError(res, "Reset code has expired. Request a new one.", SdkErrorCode.CODE_EXPIRED, 400);
     }
 
     // ── Password policy ────────────────────────────────────────────────────
     if (settings) {
       const min = settings.passwordMinLength;
       if (newPassword.length < min) {
-        return sendError(res, 400, `Password must be at least ${min} characters.`, SdkErrorCode.WEAK_PASSWORD);
+        return sendError(res, `Password must be at least ${min} characters.`, SdkErrorCode.WEAK_PASSWORD, 400);
       }
       if (settings.passwordRequireUppercase && !/[A-Z]/.test(newPassword)) {
-        return sendError(res, 400, "Password must contain at least one uppercase letter.", SdkErrorCode.WEAK_PASSWORD);
+        return sendError(res, "Password must contain at least one uppercase letter.", SdkErrorCode.WEAK_PASSWORD, 400);
       }
       if (settings.passwordRequireNumber && !/\d/.test(newPassword)) {
-        return sendError(res, 400, "Password must contain at least one number.", SdkErrorCode.WEAK_PASSWORD);
+        return sendError(res, "Password must contain at least one number.", SdkErrorCode.WEAK_PASSWORD, 400);
       }
       if (settings.passwordRequireSymbol && !/[^A-Za-z0-9]/.test(newPassword)) {
-        return sendError(res, 400, "Password must contain at least one special character.", SdkErrorCode.WEAK_PASSWORD);
+        return sendError(res, "Password must contain at least one special character.", SdkErrorCode.WEAK_PASSWORD, 400);
       }
     }
 

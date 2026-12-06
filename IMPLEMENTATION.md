@@ -1,8 +1,33 @@
 # Quellix — Implementation Plan
 
 > Generated: 2026-07-21  
-> Status: 1 / 7 patches complete  
+> Status: P0, P1 complete; P2 server side complete (SDK `exchangeOAuthCode()` outstanding)  
 > Strategy: Each patch is a self-contained unit of work. Complete and verify one patch before starting the next.
+
+---
+
+## P0 — Build Health, Completed 2026-12-06
+
+Found during a full scan: the API did not parse, and several packages did not build.
+After this patch `pnpm build` and `pnpm typecheck` pass for every workspace and the API boots.
+
+| Fix | File | Change |
+|---|---|---|
+| API crashed on boot | `sdkAuthController.ts`, `sdk2faController.ts` | `2faToken` is not a valid identifier — renamed to `twoFactorToken` (request body + sign-in response) |
+| Inverted `sendError` args (missed in P1 #4) | `sdkEmailController.ts` | 12 calls fixed to `(res, message, code, status)` |
+| Express 5 `req.params` typed `string \| string[]` | `constants/types.ts`, `sdkOrgController.ts`, `webhookController.ts` | Pinned params to `Record<string, string>` |
+| Webhook timeout silently ignored | `webhookDispatcher.ts` | node-fetch v3 has no `timeout`; use `AbortSignal.timeout(8000)` |
+| Duplicate `@types/pg` → Pool type mismatch | `pnpm-workspace.yaml` | `overrides` pins one version |
+| Native builds skipped by pnpm 10 | `pnpm-workspace.yaml` | `onlyBuiltDependencies`: argon2, prisma, esbuild |
+| `prisma generate` needed a DB URL | `prisma.config.ts` | Falls back instead of throwing |
+| No API tsconfig / env template | `apps/api/tsconfig.json`, `.env.example` | Added; `typecheck` + `db:generate` scripts |
+| `@quellix/js` failed to build | `packages/js` | `react` peer/dev dep + external; `useUser` reads from `useQuellix()` (P3 #5) |
+| `@quellix/types` had no build script; react-ui had no `src` | `packages/*` | Scripts, tsconfigs, `files`, `types`-first exports; react-ui placeholder |
+| `@quellix/react` was empty | `packages/react/src/index.ts` | Re-exports `@quellix/js` + `@quellix/react-ui` |
+| Frontend type errors | `apps/frontend` | `@types/node` added; unused `navigate` removed |
+
+**Known, deferred to P6:** `apps/frontend` ESLint config targets ESLint 9 flat config but ESLint 8 is installed and `@eslint/js`, `globals`, `typescript-eslint` are missing, so `pnpm lint` fails.
+**Note:** `connectDB()` logs "Database connected successfully" even when the database is unreachable (see `apps/api/TODO.md`).
 
 ---
 
@@ -114,7 +139,7 @@ apps/api: csurf or implement double-submit cookie manually (csurf is deprecated 
 **Goal:** `@quellix/js` exposes the full surface that backend already supports.
 
 ### Tasks
-- **#5** Fix `useUser.ts` — remove double `useAuth()` call, extract `client` from `useQuellix()` directly
+- ~~**#5** Fix `useUser.ts`~~ (done in P0) — remove double `useAuth()` call, extract `client` from `useQuellix()` directly
 - **#12** Create `packages/js/src/useOrganization.ts` — wraps all org CRUD + invite endpoints from `QuelixClient`
 - **#13** Create `packages/js/src/use2FA.ts` — setup, enable, disable, verify flows
 - **#14** Create `packages/js/src/useOAuth.ts` — `initiateOAuth(provider, redirectUrl)` opens the authorize URL, `handleOAuthCallback(code)` calls `exchangeOAuthCode`, stores tokens, updates auth state

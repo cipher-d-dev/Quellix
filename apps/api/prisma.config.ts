@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { defineConfig, env } from "prisma/config";
+import { defineConfig } from "prisma/config";
 
 export default defineConfig({
   // Point to your schema file (relative to this file)
@@ -10,7 +10,10 @@ export default defineConfig({
   },
 
   datasource: {
-    // This is where the CLI (migrate, db push) gets its connection URL
-    url: env("DIRECT_URL"),
+    // This is where the CLI (migrate, db push) gets its connection URL.
+    // Read with a fallback rather than prisma's env(), which throws when the
+    // variable is missing — `prisma generate` doesn't need a database, so it
+    // should work in CI and fresh clones without a .env file.
+    url: process.env.DIRECT_URL ?? process.env.DATABASE_URL ?? "",
   },
 });

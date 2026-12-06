@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "nodemon --exec tsx server/src/index.ts",
     "build": "npx prisma generate && tsup",
-    "start": "node server/dist/index.cjs"
+    "start": "node server/dist/index.cjs",
+    "typecheck": "tsc --noEmit",
+    "db:generate": "prisma generate"
   },
   "keywords": [],
   "author": "",

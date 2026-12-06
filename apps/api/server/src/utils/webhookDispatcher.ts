@@ -144,7 +144,8 @@ async function runWorkerSweep() {
             method: "POST",
             headers,
             body: payloadStr,
-            timeout: 8000, // 8 seconds timeout limit
+            // node-fetch v3 ignores `timeout`; abort after 8 seconds instead.
+            signal: AbortSignal.timeout(8000),
           });
 
           statusCode = res.status;

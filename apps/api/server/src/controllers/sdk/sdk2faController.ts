@@ -274,12 +274,12 @@ export async function disable2fa(req: Request, res: Response) {
  */
 export async function verify2fa(req: Request, res: Response) {
   try {
-    const { 2faToken, code } = req.body;
+    const { twoFactorToken, code } = req.body;
 
-    if (!2faToken || !code) {
+    if (!twoFactorToken || !code) {
       return sendError(
         res,
-        "2faToken and code are required.",
+        "twoFactorToken and code are required.",
         SdkErrorCode.BAD_REQUEST,
         400
       );
@@ -288,7 +288,7 @@ export async function verify2fa(req: Request, res: Response) {
     // Verify 2FA transient challenge JWT
     let payload: any;
     try {
-      payload = jwt.verify(2faToken, JWT_SECRET);
+      payload = jwt.verify(twoFactorToken, JWT_SECRET);
       if (payload.type !== "2fa_challenge") {
         throw new Error("Invalid token type");
       }

@@ -3,7 +3,9 @@ import { z } from "zod";
 
 const zodType = z.ZodType;
 
-interface DeveloperRequest extends Request {
+// Route params are always single strings here (no wildcard routes), so pin the
+// params type instead of Express 5's default `string | string[]`.
+interface DeveloperRequest extends Request<Record<string, string>> {
   developer?: {
     id: string;
     email: string;

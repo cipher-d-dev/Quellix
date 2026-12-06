@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   notificationService,
   type Notification,
@@ -34,7 +33,6 @@ function timeAgo(dateStr: string) {
 }
 
 export function NotificationsPage() {
-  const navigate = useNavigate();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [pagination, setPagination] = useState<NotificationPagination | null>(
     null,

@@ -1,10 +1,10 @@
 import { useState, useCallback } from "react";
 import type { UseUserReturn, UpdateUserInput } from "@quellix/types";
-import { useAuth } from "./useAuth";
+import { useQuellix } from "./context";
 
 export function useUser(): UseUserReturn {
-  const { user, setAuth } = useAuth();
-  const { client } = useAuth() as any;
+  const { client, auth, setAuth } = useQuellix();
+  const { user } = auth;
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -15,11 +15,9 @@ export function useUser(): UseUserReturn {
       try {
         const res = await client.updateMe(input);
         if (res.success && res.data) {
-          setAuth((prev) => ({
-            ...prev,
-            user: res.data.user,
-          }));
-          return res.data.user;
+          const updated = res.data.user;
+          setAuth((prev) => ({ ...prev, user: updated }));
+          return updated;
         } else {
           throw new Error(res.error || "Failed to update user");
         }

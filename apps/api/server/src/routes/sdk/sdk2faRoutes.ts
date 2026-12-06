@@ -18,7 +18,7 @@ const router = express.Router();
 router.use(resolveSdkKey);
 router.use(requireKeyType("PUBLISHABLE"));
 
-// 2FA Verification (no user login session required - uses transient 2faToken)
+// 2FA Verification (no user login session required - uses transient twoFactorToken)
 // Rate-limited to prevent brute forcing
 router.post("/2fa/verify", totpVerifyRateLimiter, verify2fa);
 

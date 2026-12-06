@@ -377,8 +377,8 @@ export async function callback(req: Request, res: Response) {
       projectId,
       endUserId: endUser.id,
       type: isNewUser ? "oauth_register" : "oauth_login",
-      ipAddress: req.ip ?? null,
-      userAgent: req.headers["user-agent"] ?? null,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
       metadata: { provider, email: primaryEmail },
     });
 

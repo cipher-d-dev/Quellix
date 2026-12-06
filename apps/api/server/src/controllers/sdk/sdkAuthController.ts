@@ -313,7 +313,7 @@ export async function signin(req: Request, res: Response) {
 
       return sendSuccess(res, {
         status: "2fa_pending",
-        2faToken: transientToken,
+        twoFactorToken: transientToken,
       });
     }
 

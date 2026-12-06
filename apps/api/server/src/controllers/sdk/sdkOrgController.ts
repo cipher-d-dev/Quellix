@@ -1,10 +1,14 @@
-import type { Request, Response } from "express";
+import type { Request as ExpressRequest, Response } from "express";
 import { Resend } from "resend";
 import crypto from "crypto";
 import { prisma } from "../../config/db.ts";
 import { sendSuccess, sendError, handleError } from "../../utils/apiResponse.ts";
+
 import { SdkErrorCode } from "../../constants/errorCodes.ts";
 import { logAuthEvent } from "../../utils/logAuthEvent.ts";
+
+// Route params here are always single strings (no wildcard routes).
+type Request = ExpressRequest<Record<string, string>>;
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const FROM_EMAIL = `Quellix <${process.env.RESEND_SENDER_EMAIL ?? "noreply@quellix.dev"}>`;
