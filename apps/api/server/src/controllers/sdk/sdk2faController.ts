@@ -13,6 +13,7 @@ import {
 import { issueTokens } from "../../utils/generateToken.ts";
 import { logAuthEvent } from "../../utils/logAuthEvent.ts";
 import { sendSuccess, sendError, handleError } from "../../utils/apiResponse.ts";
+import { publicUser } from "../../utils/serializeEndUser.ts";
 import { SdkErrorCode } from "../../constants/errorCodes.ts";
 
 const JWT_SECRET = process.env.JWT_SECRET!;
@@ -28,20 +29,6 @@ function clientMeta(req: Request) {
 }
 
 /** Strips sensitive fields before returning user object */
-function safeUser(u: any) {
-  return {
-    id: u.id,
-    email: u.email,
-    firstName: u.firstName,
-    lastName: u.lastName,
-    profileImageUrl: u.profileImageUrl,
-    emailVerified: u.emailVerified,
-    externalId: u.externalId,
-    metadata: u.metadata,
-    createdAt: u.createdAt,
-    updatedAt: u.updatedAt,
-  };
-}
 
 /**
  * Initiates TOTP 2FA enrollment.
@@ -391,7 +378,7 @@ export async function verify2fa(req: Request, res: Response) {
     });
 
     return sendSuccess(res, {
-      user: safeUser(user),
+      user: publicUser(user),
       accessToken,
       refreshToken,
     });

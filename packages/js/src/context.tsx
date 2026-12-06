@@ -3,6 +3,7 @@ import React, {
   useState,
   useCallback,
   useEffect,
+  useRef,
   ReactNode,
   useContext,
 } from "react";
@@ -10,6 +11,7 @@ import type {
   AuthState,
   QuelixClientConfig,
   AuthStateListener,
+  QuelixUser,
 } from "@quellix/types";
 import { QuelixClient } from "./client";
 
@@ -21,130 +23,174 @@ interface QuelixContextType {
   client: QuelixClient;
   auth: AuthState;
   setAuth: (state: AuthState | ((prev: AuthState) => AuthState)) => void;
+  /** Marks the user as signed in, using the tokens the client now holds. */
+  setSignedIn: (user: QuelixUser) => void;
+  /** Marks the user as signed out (does not call the API). */
+  setSignedOut: (error?: string | null) => void;
   addAuthStateListener: (listener: AuthStateListener) => void;
   removeAuthStateListener: (listener: AuthStateListener) => void;
 }
 
 const QuelixContext = createContext<QuelixContextType | null>(null);
 
+const SIGNED_OUT: AuthState = {
+  isAuthenticated: false,
+  isLoading: false,
+  user: null,
+  session: null,
+  error: null,
+};
+
+// Access-token lifetime is project-configurable and not returned by the
+// sign-in endpoints; read it from the JWT when possible.
+function tokenExpiry(accessToken: string): string {
+  try {
+    const payload = JSON.parse(atob(accessToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (typeof payload.exp === "number") return new Date(payload.exp * 1000).toISOString();
+  } catch {
+    // Not a decodable JWT — fall through to the default.
+  }
+  return new Date(Date.now() + 15 * 60 * 1000).toISOString();
+}
+
 // ============================================================================
 // Provider
 // ============================================================================
 
-interface QuelixProviderProps {
+type QuelixProviderProps = {
   children: ReactNode;
-  config: QuelixClientConfig;
-}
+} & (
+  | { config: QuelixClientConfig; publishableKey?: never; apiUrl?: never }
+  | ({ config?: never } & QuelixClientConfig)
+);
 
-export function QuelixProvider({ children, config }: QuelixProviderProps) {
+/**
+ * Makes the Quellix client and auth state available to the hooks.
+ *
+ *   <QuelixProvider publishableKey="qlx_pub_..." apiUrl="https://api.example.com">
+ *
+ * or pass everything as `config={{ publishableKey, apiUrl, storage }}`.
+ */
+export function QuelixProvider(props: QuelixProviderProps) {
+  const { children } = props;
+  const config: QuelixClientConfig = props.config ?? {
+    publishableKey: props.publishableKey!,
+    apiUrl: props.apiUrl,
+    storage: props.storage,
+    debug: props.debug,
+    onAuthStateChange: props.onAuthStateChange,
+  };
+
   const [client] = useState(() => new QuelixClient(config));
-  const [auth, setAuthState] = useState<AuthState>({
-    isAuthenticated: false,
-    isLoading: true,
-    user: null,
-    session: null,
-    error: null,
-  });
+  const [auth, setAuth] = useState<AuthState>({ ...SIGNED_OUT, isLoading: true });
 
-  const [authListeners, setAuthListeners] = useState<AuthStateListener[]>([]);
+  // Listeners live in a ref so registering one doesn't re-render the tree.
+  const listeners = useRef(new Set<AuthStateListener>());
+  const onAuthStateChange = useRef(config.onAuthStateChange);
+  onAuthStateChange.current = config.onAuthStateChange;
 
-  // Wrapper around setState that triggers listeners
-  const setAuth = useCallback(
-    (updater: AuthState | ((prev: AuthState) => AuthState)) => {
-      setAuthState((prev) => {
-        const newState =
-          typeof updater === "function" ? updater(prev) : updater;
-        // Call all listeners
-        authListeners.forEach((listener) => {
-          try {
-            listener(newState);
-          } catch (error) {
-            console.error("[Quellix] Listener error:", error);
-          }
-        });
-        return newState;
-      });
-    },
-    [authListeners]
-  );
+  useEffect(() => {
+    if (auth.isLoading) return;
+    onAuthStateChange.current?.(auth);
+    listeners.current.forEach((listener) => {
+      try {
+        listener(auth);
+      } catch (error) {
+        console.error("[Quellix] Listener error:", error);
+      }
+    });
+  }, [auth]);
 
   const addAuthStateListener = useCallback((listener: AuthStateListener) => {
-    setAuthListeners((prev) => [...prev, listener]);
+    listeners.current.add(listener);
   }, []);
 
-  const removeAuthStateListener = useCallback(
-    (listener: AuthStateListener) => {
-      setAuthListeners((prev) => prev.filter((l) => l !== listener));
+  const removeAuthStateListener = useCallback((listener: AuthStateListener) => {
+    listeners.current.delete(listener);
+  }, []);
+
+  const setSignedIn = useCallback(
+    (user: QuelixUser) => {
+      const accessToken = client.getAccessToken() ?? "";
+      setAuth({
+        isAuthenticated: true,
+        isLoading: false,
+        user,
+        session: {
+          accessToken,
+          refreshToken: client.getRefreshToken() ?? "",
+          expiresAt: tokenExpiry(accessToken),
+        },
+        error: null,
+      });
     },
-    []
+    [client],
   );
 
-  // On mount: try to restore session from storage
+  const setSignedOut = useCallback((error: string | null = null) => {
+    setAuth({ ...SIGNED_OUT, error });
+  }, []);
+
+  // Keep session state in step with token rotation and expiry, including
+  // refreshes the client does on its own after a 401.
   useEffect(() => {
+    const offTokens = client.onTokensChange((tokens) => {
+      if (!tokens) return;
+      setAuth((prev) =>
+        prev.isAuthenticated
+          ? {
+              ...prev,
+              session: {
+                accessToken: tokens.accessToken,
+                refreshToken: tokens.refreshToken,
+                expiresAt: tokenExpiry(tokens.accessToken),
+              },
+            }
+          : prev,
+      );
+    });
+    const offExpired = client.onSessionExpired(() =>
+      setSignedOut("Your session has expired. Please sign in again."),
+    );
+    return () => {
+      offTokens();
+      offExpired();
+    };
+  }, [client, setSignedOut]);
+
+  // On mount: restore the session from storage.
+  useEffect(() => {
+    let cancelled = false;
     (async () => {
       try {
-        const storage = config.storage || localStorage;
-        const token = await storage.getItem("qlx_access_token");
-        const refresh = await storage.getItem("qlx_refresh_token");
-
-        if (token && refresh) {
-          client.setTokens(token, refresh);
-
-          // Verify token is still valid
-          try {
-            const res = await client.getSession();
-            if (res.success && res.data) {
-              setAuth({
-                isAuthenticated: true,
-                isLoading: false,
-                user: res.data.user,
-                session: {
-                  accessToken: res.data.accessToken,
-                  refreshToken: res.data.refreshToken,
-                  expiresAt: res.data.expiresAt,
-                },
-                error: null,
-              });
-              return;
-            }
-          } catch (error) {
-            // Token is invalid, clear storage
-            await storage.removeItem("qlx_access_token");
-            await storage.removeItem("qlx_refresh_token");
-            client.clearTokens();
-          }
+        if (!(await client.loadTokens())) {
+          if (!cancelled) setSignedOut();
+          return;
         }
-
-        setAuth({
-          isAuthenticated: false,
-          isLoading: false,
-          user: null,
-          session: null,
-          error: null,
-        });
-      } catch (error) {
-        setAuth({
-          isAuthenticated: false,
-          isLoading: false,
-          user: null,
-          session: null,
-          error: error instanceof Error ? error.message : "Unknown error",
-        });
+        // getSession refreshes an expired access token automatically.
+        const res = await client.getSession();
+        if (!cancelled && res.data) setSignedIn(res.data.user);
+      } catch {
+        await client.clearTokens();
+        if (!cancelled) setSignedOut();
       }
     })();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [client, setSignedIn, setSignedOut]);
 
   const value: QuelixContextType = {
     client,
     auth,
     setAuth,
+    setSignedIn,
+    setSignedOut,
     addAuthStateListener,
     removeAuthStateListener,
   };
 
-  return (
-    <QuelixContext.Provider value={value}>{children}</QuelixContext.Provider>
-  );
+  return <QuelixContext.Provider value={value}>{children}</QuelixContext.Provider>;
 }
 
 // ============================================================================

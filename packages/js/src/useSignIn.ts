@@ -1,28 +1,16 @@
-import { useState, useCallback } from "react";
+import { useCallback } from "react";
 import type { UseSignInReturn, SignInInput } from "@quellix/types";
 import { useAuth } from "./useAuth";
+import { useAsyncAction } from "./useAsyncAction";
 
+/** Form-friendly wrapper around useAuth().signIn with its own loading/error. */
 export function useSignIn(): UseSignInReturn {
-  const auth = useAuth();
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { signIn: authSignIn } = useAuth();
+  const { isLoading, error, run } = useAsyncAction();
 
   const signIn = useCallback(
-    async (input: SignInInput) => {
-      setError(null);
-      setIsLoading(true);
-      try {
-        await auth.signIn(input);
-        return auth.user!;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Sign in failed";
-        setError(msg);
-        throw err;
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [auth]
+    (input: SignInInput) => run(() => authSignIn(input), "Sign in failed"),
+    [authSignIn, run],
   );
 
   return { signIn, isLoading, error };

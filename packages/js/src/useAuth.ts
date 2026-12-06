@@ -1,133 +1,75 @@
-import { useState, useCallback } from "react";
-import type { SignInInput, SignUpInput, UseAuthReturn } from "@quellix/types";
+import { useCallback } from "react";
+import type {
+  QuelixUser,
+  SignInInput,
+  SignInResult,
+  SignUpInput,
+  UseAuthReturn,
+} from "@quellix/types";
 import { useQuellix } from "./context";
 
-export function useAuth(): UseAuthReturn {
-  const { client, auth, setAuth } = useQuellix();
-  const storage = localStorage;
+function message(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
 
+export function useAuth(): UseAuthReturn {
+  const { client, auth, setAuth, setSignedIn, setSignedOut } = useQuellix();
+
+  /**
+   * Signs in with email + password. Resolves to { status: "complete", user },
+   * or to { status: "needs_2fa", twoFactorToken } when the user has 2FA on —
+   * finish with use2FA().verifySignIn(twoFactorToken, code).
+   */
   const signIn = useCallback(
-    async (input: SignInInput) => {
+    async (input: SignInInput): Promise<SignInResult> => {
       setAuth((prev) => ({ ...prev, error: null, isLoading: true }));
       try {
         const res = await client.signIn(input);
-        if (res.success && res.data) {
-          // Store tokens
-          await storage.setItem("qlx_access_token", res.data.accessToken);
-          await storage.setItem("qlx_refresh_token", res.data.refreshToken);
-          client.setTokens(res.data.accessToken, res.data.refreshToken);
-
-          // Update state
-          setAuth({
-            isAuthenticated: true,
-            isLoading: false,
-            user: res.data.user,
-            session: {
-              accessToken: res.data.accessToken,
-              refreshToken: res.data.refreshToken,
-              expiresAt: new Date(
-                Date.now() + 15 * 60 * 1000
-              ).toISOString(),
-            },
-            error: null,
-          });
-        } else {
-          throw new Error(res.error || "Sign in failed");
+        const data = res.data!;
+        if (data.status === "2fa_pending") {
+          setAuth((prev) => ({ ...prev, isLoading: false }));
+          return { status: "needs_2fa", twoFactorToken: data.twoFactorToken };
         }
+        setSignedIn(data.user);
+        return { status: "complete", user: data.user };
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Sign in failed";
-        setAuth((prev) => ({ ...prev, error: msg, isLoading: false }));
+        setAuth((prev) => ({ ...prev, error: message(error, "Sign in failed"), isLoading: false }));
         throw error;
       }
     },
-    [client, setAuth]
+    [client, setAuth, setSignedIn],
   );
 
   const signUp = useCallback(
-    async (input: SignUpInput) => {
+    async (input: SignUpInput): Promise<QuelixUser> => {
       setAuth((prev) => ({ ...prev, error: null, isLoading: true }));
       try {
         const res = await client.register(input);
-        if (res.success && res.data) {
-          // Store tokens
-          await storage.setItem("qlx_access_token", res.data.accessToken);
-          await storage.setItem("qlx_refresh_token", res.data.refreshToken);
-          client.setTokens(res.data.accessToken, res.data.refreshToken);
-
-          // Update state
-          setAuth({
-            isAuthenticated: true,
-            isLoading: false,
-            user: res.data.user,
-            session: {
-              accessToken: res.data.accessToken,
-              refreshToken: res.data.refreshToken,
-              expiresAt: new Date(
-                Date.now() + 15 * 60 * 1000
-              ).toISOString(),
-            },
-            error: null,
-          });
-        } else {
-          throw new Error(res.error || "Sign up failed");
-        }
+        setSignedIn(res.data!.user);
+        return res.data!.user;
       } catch (error) {
-        const msg = error instanceof Error ? error.message : "Sign up failed";
-        setAuth((prev) => ({ ...prev, error: msg, isLoading: false }));
+        setAuth((prev) => ({ ...prev, error: message(error, "Sign up failed"), isLoading: false }));
         throw error;
       }
     },
-    [client, setAuth]
+    [client, setAuth, setSignedIn],
   );
 
   const signOut = useCallback(async () => {
     try {
-      await client.signOut(auth.session?.refreshToken);
+      await client.signOut();
     } finally {
-      client.clearTokens();
-      await storage.removeItem("qlx_access_token");
-      await storage.removeItem("qlx_refresh_token");
-      setAuth({
-        isAuthenticated: false,
-        isLoading: false,
-        user: null,
-        session: null,
-        error: null,
-      });
+      setSignedOut();
     }
-  }, [client, setAuth, auth.session?.refreshToken]);
+  }, [client, setSignedOut]);
 
+  /** Rotates the token pair now. Signs out if the refresh token is no longer valid. */
   const refresh = useCallback(async () => {
-    if (!auth.session?.refreshToken) return;
-    try {
-      const res = await client.refresh(auth.session.refreshToken);
-      if (res.success && res.data) {
-        await storage.setItem("qlx_access_token", res.data.accessToken);
-        await storage.setItem("qlx_refresh_token", res.data.refreshToken);
-        client.setTokens(res.data.accessToken, res.data.refreshToken);
-
-        setAuth((prev) => ({
-          ...prev,
-          session: {
-            accessToken: res.data!.accessToken,
-            refreshToken: res.data!.refreshToken,
-            expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
-          },
-        }));
-      }
-    } catch (error) {
-      client.clearTokens();
-      await storage.removeItem("qlx_access_token");
-      await storage.removeItem("qlx_refresh_token");
-      setAuth({
-        isAuthenticated: false,
-        isLoading: false,
-        user: null,
-        session: null,
-        error: "Session expired",
-      });
+    if (!(await client.refreshSession())) {
+      await client.clearTokens();
+      setSignedOut("Your session has expired. Please sign in again.");
     }
-  }, [client, setAuth, auth.session?.refreshToken]);
+  }, [client, setSignedOut]);
 
   return {
     isAuthenticated: auth.isAuthenticated,

@@ -1,56 +1,28 @@
-import { useState, useCallback } from "react";
+import { useCallback } from "react";
 import type { UsePasswordResetReturn } from "@quellix/types";
 import { useQuellix } from "./context";
+import { useAsyncAction } from "./useAsyncAction";
 
+/** Forgot-password flow: email a reset code, then set a new password with it. */
 export function usePasswordReset(): UsePasswordResetReturn {
   const { client } = useQuellix();
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { isLoading, error, run } = useAsyncAction();
 
   const requestReset = useCallback(
-    async (email: string) => {
-      setError(null);
-      setIsLoading(true);
-      try {
-        const res = await client.requestPasswordReset(email);
-        if (!res.success) {
-          throw new Error(res.error || "Failed to request password reset");
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Request failed";
-        setError(msg);
-        throw err;
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [client]
+    (email: string) =>
+      run(async () => {
+        await client.requestPasswordReset(email);
+      }, "Failed to request password reset"),
+    [client, run],
   );
 
   const confirmReset = useCallback(
-    async (code: string, newPassword: string) => {
-      setError(null);
-      setIsLoading(true);
-      try {
-        const res = await client.confirmPasswordReset(code, newPassword);
-        if (!res.success) {
-          throw new Error(res.error || "Failed to reset password");
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Reset failed";
-        setError(msg);
-        throw err;
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [client]
+    (email: string, code: string, newPassword: string) =>
+      run(async () => {
+        await client.confirmPasswordReset(email, code, newPassword);
+      }, "Failed to reset password"),
+    [client, run],
   );
 
-  return {
-    requestReset,
-    confirmReset,
-    isLoading,
-    error,
-  };
+  return { requestReset, confirmReset, isLoading, error };
 }

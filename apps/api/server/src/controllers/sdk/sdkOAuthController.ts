@@ -144,12 +144,16 @@ interface OAuthStatePayload {
 
 export async function authorize(req: Request, res: Response) {
   const { provider } = req.params;
-  const { projectId, redirectUrl } = req.query;
+  const { projectId: projectIdParam, publishableKey, redirectUrl } = req.query;
 
-  if (typeof projectId !== "string" || typeof redirectUrl !== "string") {
+  if (
+    typeof redirectUrl !== "string" ||
+    (typeof projectIdParam !== "string" && typeof publishableKey !== "string")
+  ) {
     return res.status(400).json({
       success: false,
-      error: "Missing required query parameters: projectId and redirectUrl",
+      error:
+        "Missing required query parameters: redirectUrl and either publishableKey or projectId",
     });
   }
 
@@ -161,6 +165,28 @@ export async function authorize(req: Request, res: Response) {
   }
 
   try {
+    // The SDK only knows its publishable key, so resolve the project from it.
+    // projectId is still accepted for direct links.
+    let projectId: string;
+    if (typeof publishableKey === "string") {
+      const apiKey = await prisma.apiKey.findUnique({
+        where: {
+          keyHash: crypto.createHash("sha256").update(publishableKey).digest("hex"),
+        },
+      });
+      if (
+        !apiKey ||
+        apiKey.type !== "PUBLISHABLE" ||
+        apiKey.revokedAt ||
+        (apiKey.expiresAt && apiKey.expiresAt < new Date())
+      ) {
+        return res.status(401).json({ success: false, error: "Invalid publishable key." });
+      }
+      projectId = apiKey.projectId;
+    } else {
+      projectId = projectIdParam as string;
+    }
+
     const project = await prisma.project.findUnique({
       where: { id: projectId },
       include: { settings: true },
@@ -170,13 +196,12 @@ export async function authorize(req: Request, res: Response) {
       return res.status(404).json({ success: false, error: "Project not found." });
     }
 
+    // Settings rows are created lazily; a project without one has no
+    // allowed callback URLs yet, which means OAuth is off (see below).
     const settings = project.settings;
-    if (!settings) {
-      return res.status(500).json({ success: false, error: "Project settings not initialised." });
-    }
 
     // Guard: provider must be enabled for this project
-    const enabledProviders = settings.enabledAuthProviders ?? [];
+    const enabledProviders = settings?.enabledAuthProviders ?? [];
     if (enabledProviders.length > 0 && !enabledProviders.includes(provider)) {
       return res.status(400).json({
         success: false,
@@ -192,22 +217,32 @@ export async function authorize(req: Request, res: Response) {
       return res.status(400).json({ success: false, error: "Invalid redirectUrl format." });
     }
 
-    const allowedUrls = settings.allowedCallbackUrls ?? [];
-    if (allowedUrls.length > 0) {
-      const isWhitelisted = allowedUrls.some((allowed) => {
-        try {
-          return parsedRedirect.origin === new URL(allowed).origin;
-        } catch {
-          return false;
-        }
+    // An empty list disables OAuth for the project (see ProjectSettings in
+    // schema.prisma). It must never mean "allow any": the one-time code is
+    // delivered to redirectUrl, so an unchecked redirect would let anyone
+    // collect a victim's code on their own site and exchange it for tokens.
+    const allowedUrls = settings?.allowedCallbackUrls ?? [];
+    if (allowedUrls.length === 0) {
+      return res.status(403).json({
+        success: false,
+        error:
+          "OAuth is disabled for this project: add your app's callback URL to allowedCallbackUrls in project settings.",
       });
+    }
 
-      if (!isWhitelisted) {
-        return res.status(403).json({
-          success: false,
-          error: "redirectUrl origin is not whitelisted in project settings.",
-        });
+    const isWhitelisted = allowedUrls.some((allowed) => {
+      try {
+        return parsedRedirect.origin === new URL(allowed).origin;
+      } catch {
+        return false;
       }
+    });
+
+    if (!isWhitelisted) {
+      return res.status(403).json({
+        success: false,
+        error: "redirectUrl origin is not whitelisted in project settings.",
+      });
     }
 
     // Sign state JWT — binds the callback to this specific authorize request

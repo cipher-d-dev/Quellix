@@ -16,6 +16,7 @@ import {
   sendError,
   handleError,
 } from "../../utils/apiResponse.ts";
+import { publicUser } from "../../utils/serializeEndUser.ts";
 import { SdkErrorCode } from "../../constants/errorCodes.ts";
 
 // ---------------------------------------------------------------------------
@@ -33,32 +34,6 @@ function clientMeta(req: Request) {
 }
 
 /** Strips sensitive fields before returning an end user object to the SDK. */
-function safeUser(u: {
-  id: string;
-  email: string;
-  firstName: string | null;
-  lastName: string | null;
-  profileImageUrl: string | null;
-  emailVerified: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-  banned: boolean;
-  externalId: string | null;
-  metadata: unknown;
-}) {
-  return {
-    id: u.id,
-    email: u.email,
-    firstName: u.firstName,
-    lastName: u.lastName,
-    profileImageUrl: u.profileImageUrl,
-    emailVerified: u.emailVerified,
-    externalId: u.externalId,
-    metadata: u.metadata,
-    createdAt: u.createdAt,
-    updatedAt: u.updatedAt,
-  };
-}
 
 function getProjectSettings(req: Request) {
   return req.sdkProject?.settings ?? null;
@@ -188,7 +163,7 @@ export async function register(req: Request, res: Response) {
     return sendSuccess(
       res,
       {
-        user: safeUser(endUser),
+        user: publicUser(endUser),
         accessToken,
         refreshToken,
         emailVerificationRequired: settings?.requireEmailVerification ?? false,
@@ -340,7 +315,7 @@ export async function signin(req: Request, res: Response) {
     });
 
     return sendSuccess(res, {
-      user: safeUser(endUser),
+      user: publicUser(endUser),
       accessToken,
       refreshToken,
     });
@@ -423,6 +398,92 @@ export async function refresh(req: Request, res: Response) {
 }
 
 // ---------------------------------------------------------------------------
+// GET /sdk/auth/sessions
+//
+// Lists the signed-in end user's active sessions (one per signed-in device)
+// so an app can show "where you're signed in" and let the user revoke them.
+// Requires: publishable key + end-user access token (via requireEndUserAuth)
+//
+// Tokens are never returned — only metadata. `current` marks the session
+// that made this request.
+// ---------------------------------------------------------------------------
+
+export async function listSessions(req: Request, res: Response) {
+  try {
+    const endUser = req.endUser!;
+    const currentHash = hashToken(req.headers.authorization?.slice(7) ?? "");
+
+    const sessions = await prisma.session.findMany({
+      where: {
+        endUserId: endUser.id,
+        projectId: req.sdkProject!.id,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { lastActiveAt: "desc" },
+      select: {
+        id: true,
+        token: true,
+        ipAddress: true,
+        userAgent: true,
+        createdAt: true,
+        lastActiveAt: true,
+        expiresAt: true,
+      },
+    });
+
+    return sendSuccess(res, {
+      sessions: sessions.map(({ token, ...rest }) => ({
+        ...rest,
+        current: token === currentHash,
+      })),
+    });
+  } catch (error) {
+    return handleError(res, error, "[sdk/sessions/list]");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DELETE /sdk/auth/sessions/:id
+//
+// Revokes one of the signed-in end user's sessions. The session's refresh
+// token stops working immediately; its access token stays valid until it
+// expires (jwtDurationSeconds, 15 minutes by default).
+// Requires: publishable key + end-user access token (via requireEndUserAuth)
+// ---------------------------------------------------------------------------
+
+export async function revokeSessionById(req: Request, res: Response) {
+  try {
+    const endUser = req.endUser!;
+    const sessionId = String(req.params.id);
+
+    // Scoped to this user + project so one user can't revoke another's session.
+    const { count } = await prisma.session.deleteMany({
+      where: {
+        id: sessionId,
+        endUserId: endUser.id,
+        projectId: req.sdkProject!.id,
+      },
+    });
+
+    if (count === 0) {
+      return sendError(res, "Session not found.", SdkErrorCode.NOT_FOUND, 404);
+    }
+
+    logAuthEvent({
+      type: "session_revoked",
+      projectId: req.sdkProject!.id,
+      endUserId: endUser.id,
+      ...clientMeta(req),
+      metadata: { sessionId },
+    });
+
+    return sendSuccess(res, {});
+  } catch (error) {
+    return handleError(res, error, "[sdk/sessions/revoke]");
+  }
+}
+
+// ---------------------------------------------------------------------------
 // GET /sdk/auth/session
 //
 // Verifies the current access token and returns the end user's profile.
@@ -450,7 +511,7 @@ export async function getSession(req: Request, res: Response) {
     const expiresAt = session?.expiresAt ?? new Date(Date.now() + 15 * 60 * 1000);
 
     return sendSuccess(res, {
-      user: safeUser(endUser),
+      user: publicUser(endUser),
       accessToken: rawToken,
       refreshToken: session?.refreshToken ?? "",
       expiresAt: expiresAt.toISOString(),
@@ -520,7 +581,7 @@ export async function verifyToken(req: Request, res: Response) {
 
     return sendSuccess(res, {
       valid: true,
-      user: safeUser(endUser),
+      user: publicUser(endUser),
     });
   } catch (error) {
     return handleError(res, error, "[sdk/verify]");

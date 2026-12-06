@@ -1,10 +1,21 @@
 import type { Request, Response } from "express";
+import type { EndUser } from "@prisma/client";
 import argon2 from "argon2";
 import { prisma } from "../../config/db.ts";
 import { revokeAllSessions } from "../../utils/generateToken.ts";
 import { logAuthEvent } from "../../utils/logAuthEvent.ts";
 import { sendSuccess, sendError, handleError } from "../../utils/apiResponse.ts";
+import { publicUser } from "../../utils/serializeEndUser.ts";
 import { SdkErrorCode } from "../../constants/errorCodes.ts";
+
+// Admin endpoints also expose moderation fields.
+function safeUser(u: EndUser) {
+  return {
+    ...publicUser(u),
+    banned: u.banned,
+    lastSignInAt: u.lastSignInAt,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -20,35 +31,6 @@ function clientMeta(req: Request) {
   };
 }
 
-function safeUser(u: {
-  id: string;
-  email: string;
-  firstName: string | null;
-  lastName: string | null;
-  profileImageUrl: string | null;
-  emailVerified: boolean;
-  externalId: string | null;
-  metadata: unknown;
-  banned: boolean;
-  lastSignInAt: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
-}) {
-  return {
-    id: u.id,
-    email: u.email,
-    firstName: u.firstName,
-    lastName: u.lastName,
-    profileImageUrl: u.profileImageUrl,
-    emailVerified: u.emailVerified,
-    externalId: u.externalId,
-    metadata: u.metadata,
-    banned: u.banned,
-    lastSignInAt: u.lastSignInAt,
-    createdAt: u.createdAt,
-    updatedAt: u.updatedAt,
-  };
-}
 
 // ---------------------------------------------------------------------------
 // ── PUBLISHABLE KEY ROUTES (end user operates on their own account) ─────────

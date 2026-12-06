@@ -86,6 +86,10 @@ function generateAccessToken(
 
   return jwt.sign(payload, ACCESS_TOKEN_SECRET, {
     expiresIn,
+    // A unique ID per token. Without it, two tokens for the same user issued
+    // in the same second are identical, and the second session insert fails
+    // the unique constraint on session.token.
+    jwtid: crypto.randomUUID(),
   } as jwt.SignOptions);
 }
 

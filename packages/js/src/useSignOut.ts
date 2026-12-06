@@ -1,19 +1,13 @@
-import { useState, useCallback } from "react";
+import { useCallback } from "react";
 import type { UseSignOutReturn } from "@quellix/types";
 import { useAuth } from "./useAuth";
+import { useAsyncAction } from "./useAsyncAction";
 
 export function useSignOut(): UseSignOutReturn {
   const { signOut: authSignOut } = useAuth();
-  const [isLoading, setIsLoading] = useState(false);
+  const { isLoading, run } = useAsyncAction();
 
-  const signOut = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      await authSignOut();
-    } finally {
-      setIsLoading(false);
-    }
-  }, [authSignOut]);
+  const signOut = useCallback(() => run(authSignOut, "Sign out failed"), [authSignOut, run]);
 
   return { signOut, isLoading };
 }

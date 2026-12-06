@@ -1,67 +1,32 @@
-import { useState, useCallback } from "react";
+import { useCallback } from "react";
 import type { UseUserReturn, UpdateUserInput } from "@quellix/types";
 import { useQuellix } from "./context";
+import { useAsyncAction } from "./useAsyncAction";
 
 export function useUser(): UseUserReturn {
-  const { client, auth, setAuth } = useQuellix();
-  const { user } = auth;
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { client, auth, setAuth, setSignedOut } = useQuellix();
+  const { isLoading, error, run } = useAsyncAction();
 
   const updateUser = useCallback(
-    async (input: UpdateUserInput) => {
-      setError(null);
-      setIsLoading(true);
-      try {
+    (input: UpdateUserInput) =>
+      run(async () => {
         const res = await client.updateMe(input);
-        if (res.success && res.data) {
-          const updated = res.data.user;
-          setAuth((prev) => ({ ...prev, user: updated }));
-          return updated;
-        } else {
-          throw new Error(res.error || "Failed to update user");
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Update failed";
-        setError(msg);
-        throw err;
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [client, setAuth]
+        const updated = res.data!.user;
+        setAuth((prev) => ({ ...prev, user: updated }));
+        return updated;
+      }, "Failed to update user"),
+    [client, run, setAuth],
   );
 
+  /** Permanently deletes the account and signs out. */
   const deleteAccount = useCallback(
-    async (password: string) => {
-      setError(null);
-      setIsLoading(true);
-      try {
+    (password: string) =>
+      run(async () => {
         await client.deleteMe(password);
-        // Clear auth state
-        setAuth({
-          isAuthenticated: false,
-          isLoading: false,
-          user: null,
-          session: null,
-          error: null,
-        });
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Delete failed";
-        setError(msg);
-        throw err;
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [client, setAuth]
+        setSignedOut();
+      }, "Failed to delete account"),
+    [client, run, setSignedOut],
   );
 
-  return {
-    user,
-    isLoading,
-    error,
-    updateUser,
-    deleteAccount,
-  };
+  return { user: auth.user, isLoading, error, updateUser, deleteAccount };
 }

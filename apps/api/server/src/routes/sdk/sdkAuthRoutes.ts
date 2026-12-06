@@ -11,6 +11,8 @@ import {
   signout,
   refresh,
   getSession,
+  listSessions,
+  revokeSessionById,
   verifyToken,
 } from "../../controllers/sdk/sdkAuthController.ts";
 
@@ -52,6 +54,23 @@ router.get(
 );
 
 // Sign out — requires valid access token, revokes the refresh token in body
+// Active sessions for the signed-in user (devices), and per-session revoke
+router.get(
+  "/sessions",
+  resolveSdkKey,
+  requireKeyType("PUBLISHABLE"),
+  requireEndUserAuth,
+  listSessions,
+);
+
+router.delete(
+  "/sessions/:id",
+  resolveSdkKey,
+  requireKeyType("PUBLISHABLE"),
+  requireEndUserAuth,
+  revokeSessionById,
+);
+
 router.post(
   "/signout",
   resolveSdkKey,

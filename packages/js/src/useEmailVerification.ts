@@ -1,52 +1,32 @@
-import { useState, useCallback } from "react";
+import { useCallback, useState } from "react";
 import type { UseEmailVerificationReturn } from "@quellix/types";
 import { useQuellix } from "./context";
+import { useAsyncAction } from "./useAsyncAction";
 
+/** Sends a verification code to the signed-in user's email and confirms it. */
 export function useEmailVerification(): UseEmailVerificationReturn {
-  const { client, auth } = useQuellix();
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { client, auth, setAuth } = useQuellix();
+  const { isLoading, error, run } = useAsyncAction();
   const [isSent, setIsSent] = useState(false);
 
-  const sendCode = useCallback(async () => {
-    setError(null);
-    setIsLoading(true);
-    try {
-      const res = await client.sendEmailVerification();
-      if (res.success) {
+  const sendCode = useCallback(
+    () =>
+      run(async () => {
+        await client.sendEmailVerification();
         setIsSent(true);
-      } else {
-        throw new Error(res.error || "Failed to send verification code");
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Send failed";
-      setError(msg);
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [client]);
+      }, "Failed to send verification code"),
+    [client, run],
+  );
 
   const verifyCode = useCallback(
-    async (code: string) => {
-      setError(null);
-      setIsLoading(true);
-      try {
-        const res = await client.confirmEmailVerification(code);
-        if (res.success) {
-          return;
-        } else {
-          throw new Error(res.error || "Failed to verify code");
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Verification failed";
-        setError(msg);
-        throw err;
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [client]
+    (code: string) =>
+      run(async () => {
+        await client.confirmEmailVerification(code);
+        setAuth((prev) =>
+          prev.user ? { ...prev, user: { ...prev.user, emailVerified: true } } : prev,
+        );
+      }, "Verification failed"),
+    [client, run, setAuth],
   );
 
   return {

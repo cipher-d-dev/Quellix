@@ -19,12 +19,33 @@ declare global {
 // ---------------------------------------------------------------------------
 // resolveSdkKey
 //
-// Reads the Authorization: Bearer <key> header, hashes it, looks up the
-// ApiKey record, and attaches the project + key to the request.
+// Reads the API key, hashes it, looks up the ApiKey record, and attaches the
+// project + key to the request.
+//
+// Where the key comes from:
+//   1. X-Quellix-Key: <key>            — preferred; always used by the SDK.
+//   2. Authorization: Bearer qlx_...   — fallback for server-to-server calls
+//                                        with a secret key.
+//
+// The key must not share the Authorization header with the end-user access
+// token: routes behind requireEndUserAuth read the JWT from Authorization,
+// so a browser request carries the key in X-Quellix-Key and the user's
+// token in Authorization.
 //
 // Does NOT check key type — use requireKeyType() after this middleware
 // to assert PUBLISHABLE or SECRET depending on the route.
 // ---------------------------------------------------------------------------
+
+function extractApiKey(req: Request): string | null {
+  const header = req.headers["x-quellix-key"];
+  const fromHeader = Array.isArray(header) ? header[0] : header;
+  if (fromHeader?.startsWith("qlx_")) return fromHeader;
+
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith("Bearer qlx_")) return authHeader.slice(7);
+
+  return null;
+}
 
 export async function resolveSdkKey(
   req: Request,
@@ -32,16 +53,16 @@ export async function resolveSdkKey(
   next: NextFunction,
 ) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith("Bearer qlx_")) {
+    const rawKey = extractApiKey(req);
+    if (!rawKey) {
       return res.status(401).json({
         success: false,
         error:
-          "API key required. Pass your key as: Authorization: Bearer <key>",
+          "API key required. Pass your key as: X-Quellix-Key: <key> " +
+          "(or Authorization: Bearer <key> for server-side calls).",
       });
     }
 
-    const rawKey = authHeader.slice(7); // strip "Bearer "
     const keyHash = crypto.createHash("sha256").update(rawKey).digest("hex");
 
     const apiKey = await prisma.apiKey.findUnique({

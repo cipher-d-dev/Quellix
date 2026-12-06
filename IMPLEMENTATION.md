@@ -1,8 +1,48 @@
 # Quellix — Implementation Plan
 
 > Generated: 2026-07-21  
-> Status: P0, P1 complete; P2 server side complete (SDK `exchangeOAuthCode()` outstanding)  
+> Status: P0–P3 complete. Next: P4 (Google/Microsoft OAuth + disposable emails)  
 > Strategy: Each patch is a self-contained unit of work. Complete and verify one patch before starting the next.
+
+---
+
+## P2 finish + P3 — Completed 2026-12-06
+
+Verified end to end against a real Postgres: a 30-check script drove the built `QuelixClient`
+through register → sessions → auto-refresh → 2FA → orgs → OAuth authorize → sign-out, and a
+headless-Chromium page exercised the React hooks (including session restore after reload).
+
+### Bugs found while testing (server)
+| Bug | Fix |
+|---|---|
+| **Every signed-in SDK route was unreachable.** `resolveSdkKey` required `Authorization: Bearer qlx_…` and `requireEndUserAuth` required `Authorization: Bearer <JWT>` — the same header | Key now goes in `X-Quellix-Key` (allowed in `/sdk` CORS); `Authorization: Bearer qlx_…` still accepted for server-to-server secret-key calls |
+| **OAuth could never work.** `sdk2faRoutes` used `router.use(resolveSdkKey)` while mounted at `/sdk/auth`, so the key check ran on the OAuth redirect/callback (browsers can't send the header) | Key checks attached per 2FA route |
+| **OAuth open redirect.** Empty `allowedCallbackUrls` allowed *any* `redirectUrl`, so an attacker could collect a victim's one-time code | Empty list now disables OAuth (as the schema comment says) |
+| **Concurrent sign-ins → 500.** Two JWTs for the same user in the same second were identical → unique violation on `session.token` | Every access token gets a random `jti` |
+| **Schema drift.** `end_users.two_factor_secret`, `organizations.deleted_at`, webhook retry columns had no migration → fresh DBs failed on register | Migration `20260609000000_…` (uses `IF NOT EXISTS`, safe where `db push` already added them) |
+| Password reset confirm never sent `email` (server requires it) | SDK sends `email, code, newPassword` |
+| Admin SDK paths were `/sdk/users/*`; server mounts `/sdk/user/*` | Paths fixed |
+
+### Server additions
+- `GET /sdk/auth/sessions`, `DELETE /sdk/auth/sessions/:id` — list/revoke the user's devices
+- OAuth `authorize` accepts `publishableKey` (the SDK doesn't know the project ID)
+- `twoFactorEnabled` in every user payload; the three `safeUser` copies merged into `utils/serializeEndUser.ts`
+
+### SDK (`@quellix/js`)
+- Client owns token storage (`storage` adapter → localStorage → memory), refreshes once on 401 and retries (single-flight), emits `onSessionExpired`, throws typed `SdkError`
+- New client methods: `exchangeOAuthCode`, `getOAuthUrl`, 2FA, organizations, sessions
+- `signIn` resolves to `{ status: "complete", user }` or `{ status: "needs_2fa", twoFactorToken }`
+- New hooks: `useSession`, `use2FA`, `useOAuth`, `useOrganization`
+- `useSignIn`/`useSignUp` returned a stale `user`; `useEmailVerification` never updated `emailVerified`; provider listeners ran inside a state updater and `onAuthStateChange` was never called — all fixed
+- `<QuelixProvider publishableKey="…" />` works as in the README (or `config={{…}}`)
+
+### Known gaps, not yet scheduled
+- Refresh tokens are stored in plaintext in `sessions.refresh_token` (access tokens are hashed)
+- Revoking a session doesn't invalidate its access token until it expires (15 min default): `requireEndUserAuth` only verifies the JWT
+- `rotateTokens()` ignores per-project `jwtDurationSeconds` / `sessionDurationDays`
+- `utils/totp.ts` falls back to a hard-coded secret if `JWT_SECRET` is unset
+- OAuth code store opens a new Redis connection per call (`sdkOAuthController.ts`)
+- The console has no UI for `allowedCallbackUrls` (settable via `PATCH /api/project/:id/settings`)
 
 ---
 
@@ -109,6 +149,8 @@ apps/api/server/src/controllers/sdk/sdkAccountController.ts — fix sendError ar
 - **#7** Add `csurf` (or lightweight double-submit cookie) CSRF middleware on all `/api/*` POST/PATCH/DELETE routes in `index.ts`
 - **#9** Encrypt `accessToken` before writing to `SocialAccount` using the same AES-256-GCM pattern already used for TOTP secrets in `totp.ts` (`encryptSecret` / `decryptSecret`)
 
+> **P2 completed 2026-12-06** (see the P2 finish + P3 entry above).
+>
 > **Note on #8:** `resolveSdkKey.ts` already enforces `allowedOrigins` correctly (confirmed in scan — lines 89–100 check origin and return 403). This task is **already done**. No work needed.
 
 ### Files
